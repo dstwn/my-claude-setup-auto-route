@@ -6,11 +6,18 @@ H=$(new_home); install_into "$H"; C="$H/.claude"
 rb() { local rc=0; python3 -c 'import json,sys; print(json.dumps({"tool_input":{"command":sys.argv[1]}}))' "$2" \
         | python3 "$C/hooks/readonly-bash.py" >/dev/null 2>&1 || rc=$?; assert_eq "$rc" "$1" "readonly-bash: $2"; }
 for c in 'git log --oneline -5' 'git diff main...HEAD | head -50' 'git branch -a' 'git show HEAD:README.md' 'git status --short' \
-         'ls -la src | head' 'wc -l README.md' 'cat README.md' 'grep -rn "foo|bar" src | wc -l'; do rb 0 "$c"; done
+         'ls -la src | head' 'wc -l README.md' 'cat README.md' 'grep -rn "foo|bar" src | wc -l' \
+         'gh run list --limit 5' 'gh run view 46407190353' 'gh run view 46407190353 --log' 'gh pr checks 12' 'gh pr view 12 --json state -R o/r' \
+         'gh pr diff 12 --name-only' 'gh issue list' 'gh issue view 3' 'gh release view v1' 'gh workflow list' 'gh repo view' \
+         'gh run list --json status,conclusion --jq .[0].status | head -3'; do rb 0 "$c"; done
 for c in 'git push origin main' 'rm -rf build' 'git log > out.txt' 'git branch newbranch' 'git diff --output=x.patch' 'ls || rm x' \
          'find . -name x -delete' 'git log; rm x' 'cat a && git push' 'echo $(rm x)' 'echo `rm x`' 'git log | tee out.txt' \
          'sed -i s/a/b/ f' 'git checkout main' 'git reset --hard' 'curl -X POST http://x' 'npm install' 'git stash' \
-         'git commit -m x' 'cat a > b' 'cp a b' 'mv a b' 'git tag v1'; do rb 2 "$c"; done
+         'git commit -m x' 'cat a > b' 'cp a b' 'mv a b' 'git tag v1' \
+         'gh api repos/o/r/issues -X POST' 'gh api repos/o/r' 'gh run rerun 1' 'gh run cancel 1' 'gh run delete 1' 'gh run watch 1' \
+         'gh pr merge 12' 'gh pr create' 'gh pr comment 12 -b x' 'gh pr close 12' 'gh pr checks 12 --watch' 'gh pr view 12 --web' \
+         'gh issue create' 'gh release create v1' 'gh release download v1' 'gh workflow run x.yml' 'gh repo delete o/r' 'gh repo clone o/r' \
+         'gh' 'gh run' 'gh auth token' 'gh auth status' 'gh secret list' 'gh extension list' 'gh alias list' 'gh extension install x/y' 'gh alias set x y' 'gh run view 1; gh run rerun 1' 'gh run list > f'; do rb 2 "$c"; done
 
 # ── model-switch-guard ──
 g() { printf '%s' "$1" | python3 -I "$C/hooks/model-switch-guard.py" 2>/dev/null; }

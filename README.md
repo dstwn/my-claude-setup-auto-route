@@ -123,3 +123,11 @@ It continues in the same worktree and branch as a new session `NAME-esc`, with t
 note to check `git log` first, and keeps the other original options (`--skill`, `--ids`, `--allow`, ...).
 `BLOCKED`, `STOPPED`, `DONE` and heavy sessions are refused. The `nested-implement` skill escalates a failed
 ticket once; `runs.jsonl` records `escalated_from`, so `nested-claude report` data shows how often cheap tiers fail.
+
+## Read-only agents and `gh`
+
+`scout` and `critic` run Bash through `readonly-bash.py`. Besides read-only `git`, it now allows
+`gh <pr|issue|run|release|workflow|repo> <list|view|checks|diff|status>` (for example `gh run list`,
+`gh run view <id>`, `gh pr checks`). `gh api`, `rerun/cancel/delete/watch`, `merge/create/comment`, `--watch`
+and `--web` stay blocked. Shell operators such as `>` or `&&` are still rejected anywhere in the command,
+so a `--jq` expression that contains `>` must be avoided (filter after the pipe instead).

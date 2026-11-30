@@ -100,6 +100,10 @@ BRANCH_FLAGS = {"-a", "-r", "-v", "-vv", "--list", "-l", "--show-current",
                 "--merged", "--no-merged", "--contains", "--all", "--remotes",
                 "--verbose"}
 BRANCH_LIST = {"--list", "-l", "--merged", "--no-merged", "--contains"}
+# gh: hanya grup+verb baca. `gh api` (bisa POST), run rerun/cancel, pr merge/create/comment dst. tetap diblokir.
+GH_GROUPS = {"pr", "issue", "run", "release", "workflow", "repo"}
+GH_VERBS = {"list", "view", "checks", "diff", "status"}
+GH_BAD_FLAGS = {"--watch", "--web", "-w"}
 
 for seg in segments:
     name, args = seg[0], seg[1:]
@@ -124,6 +128,11 @@ for seg in segments:
                 continue
             block("git remote: hanya -v yang diizinkan")
         block("git %s tidak diizinkan (hanya read-only)" % sub)
+    elif name == "gh":
+        if len(args) < 2 or args[0] not in GH_GROUPS or args[1] not in GH_VERBS:
+            block("gh: hanya 'gh <pr|issue|run|release|workflow|repo> <list|view|checks|diff|status>' yang diizinkan")
+        if any(a in GH_BAD_FLAGS for a in args):
+            block("gh: --watch/--web/-w tidak diizinkan")
     elif name in SIMPLE:
         if name in ("sort", "tree") and any(a.startswith("-o") for a in args):
             block("opsi output file tidak diizinkan")
