@@ -37,6 +37,18 @@ for d in "Bash(git push --force:*)" "Bash(git push -f:*)" "Bash(git push origin 
 done
 run a2 heavy ok 40 0.5 --tier auto
 assert_eq "$(arg a2 --model)" opus "auto heavy: model"; assert_eq "$(arg a2 --max-turns)" 150 "auto heavy: turn"; assert_eq "$(arg a2 --max-budget-usd)" 10 "auto heavy: biaya"
+assert_eq "$(arg a1 --effort)" low "effort light"; assert_eq "$(arg a2 --effort)" high "effort heavy"
+printf 'Add endpoint POST /orders/export that queues a background job and sends a webhook. Database schema gets one new column.\nVerify: php artisan test --filter=Export\n' > "$H/t/tested.md"
+printf 'Fix authorization bug in the permission check.\nVerify: npm test\n' > "$H/t/secure.md"
+assert_eq "$(cls tested tier)" heavy "heavy dengan tes: tier"; assert_eq "$(cls tested model)" sonnet "heavy dengan tes: sonnet"
+assert_eq "$(cls secure model)" opus "override tetap opus walau ada tes"
+(
+  export NESTED_STATE_DIR="$H/nested-hs"   # state terpisah agar hitungan report di bawah tidak berubah
+  STUB_OUT="$H/args-h1" STUB_KIND=limit "$N" start --name h1 --repo "$REPO" --task-file "$H/t/tested.md" --tier auto >/dev/null 2>&1
+  STUB_OUT="$H/args-h1e" STUB_KIND=ok "$N" escalate h1 >/dev/null 2>&1
+)
+assert_eq "$(arg h1 --model)" sonnet "heavy/sonnet: model"
+assert_eq "$(arg h1e --model)" opus "escalate heavy/sonnet -> opus"
 run a3 light ok 12 0.3 --tier auto --model opus
 assert_eq "$(arg a3 --model)" opus "--model eksplisit menang"; assert_eq "$(arg a3 --max-turns)" 60 "--model eksplisit: tier tetap light"
 run a4 api ok 30 1.0 --tier medium

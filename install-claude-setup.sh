@@ -431,7 +431,8 @@ external API, DB, queue/background job; +3 each for architectural decision, secu
 cross-service, unclear root cause, data integrity.
 - 0-2 LIGHT and 3-5 MEDIUM: Sonnet (`--model sonnet` for a nested session). Escalate to Opus when it fails,
   tests fail, the root cause stays unclear, requirements conflict, or the worker reports uncertainty.
-- 6+ HEAVY: Opus (Fable for a major migration or when leading many subagents).
+- 6+ HEAVY: Opus (Fable for a major migration or when leading many subagents). Exception: with no HEAVY
+  override and an automated test command that proves the result, try Sonnet first and escalate on failure.
 - HEAVY overrides always win: security, data integrity, architecture, destructive database operations,
   production incidents, authn/authz, concurrency, distributed systems, cross-service debugging, major
   refactor, ambiguous requirements, difficult root-cause analysis.
@@ -739,11 +740,11 @@ install_file "$NESTED_BIN" << 'NESTLAUNCHEOF'
 #                        [--reuse NAME --fix-pr URL]   # ronde perbaikan review: pakai worktree & cabang sesi NAME, tanpa PR baru
 #                        [--ids KEY-123] [--draft]     # ticket key (awalan commit, judul PR) dan PR draft
 #                        [--tier light|medium|heavy|auto|auto-llm]   # batas default: light 60 turn/$3, medium 100/$6, heavy 150/$10
-#                              auto = klasifikasi heuristik dari task file (light/medium -> sonnet, heavy -> opus; --model eksplisit menang)
+#                              auto = klasifikasi heuristik dari task file (light/medium -> sonnet; heavy -> opus, atau sonnet bila tanpa override dan tiket menyebut perintah tes; --model eksplisit menang)
 #                              auto-llm = sama, tapi Haiku ikut menilai (gagal/timeout -> heuristik); override HEAVY tidak bisa diturunkan
 #   nested-claude classify TASK_FILE [--llm]    # tampilkan tier/model hasil klasifikasi tanpa menjalankan apa pun
 #   nested-claude report [--days N] [--json]    # rangkum riwayat sesi (runs.jsonl: tier, model, turn, biaya, hasil) + saran setel ambang
-#   nested-claude escalate NAME [--dry-run]     # sesi NAME berakhir LIMIT/FAILED/DONE_NO_PR di tier light/medium: jalankan lagi satu tier di atasnya,
+#   nested-claude escalate NAME [--dry-run]     # sesi NAME berakhir LIMIT/FAILED/DONE_NO_PR di tier light/medium atau heavy/sonnet: jalankan lagi satu tier di atasnya,
 #                                               # di worktree & cabang yang sama (sesi baru NAME-esc). BLOCKED/STOPPED/DONE tidak dinaikkan.
 #   nested-claude wait NAME [NAME...] [--timeout 540] [--stall 600]   # blokir sampai ada yang selesai/mati/macet/timeout
 #   nested-claude parent-branch --repo DIR --branch KEY-123-slug [--base REF] [--no-empty-commit] [--no-push]
@@ -821,7 +822,13 @@ $(head -c 6000 "$f")"
     if [ -n "$ans" ]; then l_tier="$ans"; CLS_TIER="$ans"; CLS_INFO="$CLS_INFO; haiku=$ans"
     else CLS_INFO="$CLS_INFO; haiku=gagal(pakai heuristik)"; fi
   fi
-  case "$CLS_TIER" in heavy) CLS_MODEL=opus;; *) CLS_MODEL=sonnet;; esac
+  # heavy tanpa override yang tiketnya menyebut perintah tes: coba Sonnet dulu (escalate naik ke Opus bila gagal)
+  local test_re='(npm|pnpm|yarn|bun)( run)? test|php artisan test|(vendor/bin/)?(pest|phpunit)|pytest|vitest|jest|go test|cargo test|make test|bash tests/'
+  CLS_MODEL=sonnet
+  if [ "$CLS_TIER" = heavy ]; then
+    if [ -n "$h_over" ] || ! grep -qE "(^|[^A-Za-z0-9_./-])($test_re)" "$f"; then CLS_MODEL=opus
+    else CLS_INFO="$CLS_INFO; ada perintah tes -> sonnet dulu"; fi
+  fi
 }
 
 cmd_classify() {
@@ -872,6 +879,8 @@ cmd_start() {
     heavy|"")    d_turns=150; d_budget=10;;
     *) die "--tier harus light, medium, heavy, auto, atau auto-llm";;
   esac
+  local -a EFFORT=()   # tanpa --tier: pakai effort bawaan
+  case "$tier" in light) EFFORT=(--effort low);; medium) EFFORT=(--effort medium);; heavy) EFFORT=(--effort high);; esac
   [ -n "$turns" ]  || turns=$d_turns
   [ -n "$budget" ] || budget=$d_budget
   [ -n "$name" ] || die "--name wajib"
@@ -996,7 +1005,7 @@ PYMETA
   (
     cd "$wt" || exit 97
     env -u CLAUDECODE -u CLAUDE_CODE_ENTRYPOINT "$CLAUDE_BIN" -p "$(cat "$S/prompt.md")" \
-      --model "$model" --output-format stream-json --verbose \
+      --model "$model" ${EFFORT[@]+"${EFFORT[@]}"} --output-format stream-json --verbose \
       --permission-mode dontAsk --max-turns "$turns" --max-budget-usd "$budget" \
       --disallowedTools "${DENY[@]}" \
       --allowedTools "${ALLOW[@]}" \
@@ -1091,10 +1100,11 @@ cmd_escalate() {
   esac
   [ -f "$S/argv" ] || die "escalate: sesi '$name' tidak punya catatan argumen; jalankan ulang start dengan --tier lebih tinggi"
   local cur next model
-  cur=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("tier",""))' "$S/meta.json" 2>/dev/null || true)
+  cur=$(python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); t=d.get("tier",""); print("heavy-sonnet" if t=="heavy" and "sonnet" in d.get("model","") else t)' "$S/meta.json" 2>/dev/null || true)
   case "$cur" in
     light)  next=medium; model=sonnet;;
     medium) next=heavy;  model=opus;;
+    heavy-sonnet) next=heavy; model=opus;;
     *) die "escalate: tier '${cur:-?}' sudah tertinggi atau tidak diketahui; tidak ada tier di atasnya";;
   esac
   local -a orig=(); mapfile -d '' -t orig < "$S/argv"
@@ -1805,8 +1815,8 @@ For a cross-repo blocker add: "Depends on <url> (different repo); mention it in 
 the standard NESTED RUN rules (no questions, BLOCKED protocol, never push to main, ticket-key commit/PR-title rules,
 verify before the PR, final line `PR: <url>`).
 
-Model: score the ticket with the complexity score in model-routing.md. LIGHT/MEDIUM: `--model sonnet`; HEAVY (or a
-HEAVY override): `--model opus`; Mode A uses the highest tier among its tickets. The user's choice wins.
+Model: score the ticket with the complexity score in model-routing.md. LIGHT/MEDIUM: `--model sonnet`; HEAVY override:
+`--model opus`; HEAVY without an override: `--model sonnet` if a test command proves the ticket, else `--model opus`; Mode A uses the highest tier among its tickets. The user's choice wins.
 Fix rounds always use `--model opus`. A failed Sonnet session is retried once on Opus with the failure notes.
 
 Caps: pass the same tier to the launcher with `--tier light|medium|heavy` (LIGHT 60 turns/$3, MEDIUM 100 turns/$6,
@@ -2050,6 +2060,8 @@ guard_ok, guard_path = sys.argv[4] == "1", sys.argv[5]
 status_ok, status_path = sys.argv[6] == "1", sys.argv[7]
 d = json.load(open(p, encoding="utf-8")) if os.path.exists(p) and os.path.getsize(p) else {}
 d["model"] = "opus"
+# batas subagent paralel (bawaan Claude Code 64); nilai milik pengguna tidak ditimpa
+d.setdefault("env", {}).setdefault("CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS", "5")
 allow = d.setdefault("permissions", {}).setdefault("allow", [])
 for r in ("Bash(git status:*)", "Bash(git log:*)", "Bash(git diff:*)", "Bash(git show:*)"):
     if r not in allow:
@@ -2087,7 +2099,7 @@ open(p, "a").write("\n")
 PYEOF
 then
   [ -f "$SETTINGS.bak-$TS" ] && cmp -s "$SETTINGS" "$SETTINGS.bak-$TS" && rm -f "$SETTINGS.bak-$TS"
-  echo "✅ settings.json → model: opus, allow git read-only"
+  echo "✅ settings.json → model: opus, maks 5 subagent paralel, allow git read-only"
 else
   echo "⚠️  settings.json tidak bisa di-merge otomatis (bukan JSON murni?)."
   echo "   Tambahkan manual: \"model\": \"opus\""

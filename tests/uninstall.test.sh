@@ -54,6 +54,7 @@ python3 - "$C/settings.json" <<'PY' && ok || bad "settings.json setelah uninstal
 import json, sys
 d = json.load(open(sys.argv[1]))
 assert d["theme"] == "dark" and d["model"] == "opus"
+assert "CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS" not in d.get("env", {})
 cmds = [h["command"] for e in d["hooks"]["PreModelSwitch"] for h in e["hooks"]]
 assert cmds == ["/x/other.sh"], cmds
 assert "Stop" in d["hooks"] and "WorktreeCreate" not in d["hooks"] and "statusLine" not in d

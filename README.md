@@ -45,7 +45,10 @@ bash install-claude-setup.sh
 ```
 
 - `nested-claude start --tier auto` classifies a ticket (`auto-llm` adds a Haiku opinion) and picks tier, caps and model;
-  `nested-claude classify <task-file>` previews the decision.
+  `nested-claude classify <task-file>` previews the decision. Effort follows the tier (light low, medium medium,
+  heavy high). A heavy ticket with no HEAVY override that names a test command starts on Sonnet.
+- The installer limits parallel subagents to 5 (`env.CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS` in `settings.json`; an
+  existing value is kept).
 - Every finished session appends one line (tier, model, turns, cost, status, PR yes/no; no ticket text) to
   `~/.claude/nested/runs.jsonl`. `nested-claude report [--days N] [--json]` summarises it per tier/model and score bucket and,
   once a group has 5+ sessions, suggests tuning the score thresholds.
@@ -118,10 +121,10 @@ Without `--ai` nothing leaves your machine.
 ## Escalate on failure
 
 `nested-claude escalate NAME [--dry-run]` re-runs a finished session one tier up when it ended
-`LIMIT`, `FAILED` or `DONE_NO_PR` on tier light or medium (light -> medium/sonnet, medium -> heavy/opus).
+`LIMIT`, `FAILED` or `DONE_NO_PR` on tier light, medium or heavy/sonnet (light -> medium/sonnet, medium or heavy/sonnet -> heavy/opus).
 It continues in the same worktree and branch as a new session `NAME-esc`, with the original task plus a
 note to check `git log` first, and keeps the other original options (`--skill`, `--ids`, `--allow`, ...).
-`BLOCKED`, `STOPPED`, `DONE` and heavy sessions are refused. The `nested-implement` skill escalates a failed
+`BLOCKED`, `STOPPED`, `DONE` and heavy/opus sessions are refused. The `nested-implement` skill escalates a failed
 ticket once; `runs.jsonl` records `escalated_from`, so `nested-claude report` data shows how often cheap tiers fail.
 
 ## Read-only agents and `gh`

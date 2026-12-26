@@ -77,6 +77,11 @@ if isinstance(hooks, dict):
 sl = d.get("statusLine")
 if sl and "statusline.py" in json.dumps(sl):
     d.pop("statusLine"); ch.append("statusLine")
+env = d.get("env")
+if isinstance(env, dict) and env.get("CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS") == "5":
+    env.pop("CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS"); ch.append("env CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS")
+    if not env:
+        d.pop("env")
 for c in ch:
     print("  settings.json: hapus " + c)
 if ch and mode == "apply":
