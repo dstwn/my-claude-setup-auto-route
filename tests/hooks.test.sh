@@ -19,6 +19,11 @@ for c in 'git push origin main' 'rm -rf build' 'git log > out.txt' 'git branch n
          'gh issue create' 'gh release create v1' 'gh release download v1' 'gh workflow run x.yml' 'gh repo delete o/r' 'gh repo clone o/r' \
          'gh' 'gh run' 'gh auth token' 'gh auth status' 'gh secret list' 'gh extension list' 'gh alias list' 'gh extension install x/y' 'gh alias set x y' 'gh run view 1; gh run rerun 1' 'gh run list > f'; do rb 2 "$c"; done
 
+# kasus bypass (parser, opsi penulis file, glob)
+rc=0; out=$(python3 -B "$(dirname "$0")/readonly_bash_test.py" "$C/hooks/readonly-bash.py" 2>&1) || rc=$?
+[ "$rc" = 0 ] || echo "$out" | tail -30
+assert_eq "$rc" 0 "readonly-bash: readonly_bash_test.py"
+
 # ── model-switch-guard ──
 g() { printf '%s' "$1" | python3 -I "$C/hooks/model-switch-guard.py" 2>/dev/null; }
 b='"hook_event_name":"PreModelSwitch","source":"command"'

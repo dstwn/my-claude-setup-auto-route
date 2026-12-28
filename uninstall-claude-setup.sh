@@ -22,7 +22,7 @@ command -v python3 >/dev/null 2>&1 || { echo "❌ python3 dibutuhkan (untuk meng
 FILES=(agents/scout.md agents/Explore.md agents/builder.md agents/builder-isolated.md agents/critic.md agents/critic-lite.md
        hooks/readonly-bash.py hooks/worktree-create.sh hooks/model-switch-guard.py
        bin/nested-claude statusline.py model-routing.md
-       skills/nested-implement/SKILL.md skills/receiving-codereview/SKILL.md)
+       skills/nested-implement/SKILL.md skills/receiving-codereview/SKILL.md skills/swarm/SKILL.md)
 [ "$ids" = 1 ] && FILES+=(skills/ids-spec-parallel-pr/SKILL.md skills/to-tickets-preferences/SKILL.md)
 IMPORT_LINE='@~/.claude/model-routing.md'
 SETTINGS="$CLAUDE_DIR/settings.json"; CLAUDE_MD="$CLAUDE_DIR/CLAUDE.md"
@@ -113,7 +113,7 @@ for f in "${FILES[@]}"; do
   [ -e "$CLAUDE_DIR/$f" ] || continue
   mkdir -p "$TRASH/$(dirname "$f")"; mv "$CLAUDE_DIR/$f" "$TRASH/$f"
 done
-for d in skills/nested-implement skills/receiving-codereview skills/ids-spec-parallel-pr skills/to-tickets-preferences bin hooks agents; do
+for d in skills/nested-implement skills/receiving-codereview skills/swarm skills/ids-spec-parallel-pr skills/to-tickets-preferences bin hooks agents; do
   rmdir "$CLAUDE_DIR/$d" 2>/dev/null || true   # hanya bila sudah kosong
 done
 [ -f "$SETTINGS" ] && cp "$SETTINGS" "$TRASH/settings.json"

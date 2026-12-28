@@ -50,96 +50,276 @@ install_file() { # $1 = tujuan; isi dari stdin. Backup hanya jika file lama berb
 install_file "$HOOK" << 'HOOKEOF'
 #!/usr/bin/env python3
 """PreToolUse hook: izinkan hanya perintah Bash read-only (agent scout & critic).
-Exit 0 = izinkan. Exit 2 = blokir (stderr dikirim balik ke agent)."""
-import json, re, shlex, sys
+Exit 0 = izinkan. Exit 2 = blokir (stderr dikirim balik ke agent).
+Prinsip: apa pun yang tidak dikenali ditolak. Tes: python3 test_readonly_bash.py"""
+import json, re, sys
+
 
 def block(msg):
     sys.stderr.write("BLOCKED (agent read-only): " + msg + "\n")
     sys.exit(2)
 
-try:
-    cmd = json.load(sys.stdin).get("tool_input", {}).get("command", "")
-except Exception:
-    block("input hook tidak terbaca")
 
-if not isinstance(cmd, str) or not cmd.strip():
-    sys.exit(0)
+def parse(cmd):
+    """Pecah jadi segmen pipa berisi (kata, ada_glob), mengikuti aturan quoting bash.
+    Sintaks yang bisa membuat bash membacanya berbeda ditolak, bukan ditebak."""
+    segments, seg = [], []
+    word, glob, quote, i = None, False, None, 0
 
-if re.search(r"[;&<>`\n]|\$\(", cmd):
-    block("operator shell ( ; & < > ` $( ) tidak diizinkan")
+    def end_word():
+        nonlocal word, glob
+        if word is not None:
+            seg.append((word, glob))
+        word, glob = None, False
 
-try:
-    lex = shlex.shlex(cmd, posix=True, punctuation_chars="|")
-    lex.whitespace_split = True
-    tokens = list(lex)
-except ValueError:
-    block("quote tidak seimbang")
+    while i < len(cmd):
+        c = cmd[i]
+        if c in "\n\r\0":
+            block("baris baru / karakter kontrol tidak diizinkan")
+        if quote == "'":
+            if c == "'":
+                quote = None
+            else:
+                word += c
+        elif c in "$`":
+            block("ekspansi shell ($ atau `) tidak diizinkan; pakai kutip tunggal")
+        elif c == "\\":
+            if i + 1 >= len(cmd) or cmd[i + 1] in "\n\r\0":
+                block("backslash di akhir baris tidak diizinkan")
+            nxt = cmd[i + 1]
+            keep = quote == '"' and nxt not in '"\\$`'
+            word = (word or "") + ("\\" + nxt if keep else nxt)
+            i += 1
+        elif quote == '"':
+            if c == '"':
+                quote = None
+            else:
+                word += c
+        elif c in "'\"":
+            quote, word = c, word or ""
+        elif c in " \t":
+            end_word()
+        elif c == "|":
+            end_word()
+            if not seg:
+                block("pipa tidak valid")
+            segments.append(seg)
+            seg = []
+        elif c in ";&<>()":
+            block("operator shell ( ; & < > ( ) ) tidak diizinkan")
+        elif c == "#" and word is None:
+            block("komentar (#) tidak diizinkan")
+        elif c == "{":
+            end = cmd.find("}", i)
+            body = cmd[i + 1:end]
+            # hanya revisi git seperti @{u} / HEAD@{1}; selain itu brace expansion
+            if (not word or not word.endswith("@") or end < 0
+                    or not all(x.isalnum() or x in "-_/" for x in body)):
+                block("brace expansion tidak diizinkan")
+            word += cmd[i:end + 1]
+            i = end
+        else:
+            word = (word or "") + c
+            glob = glob or c in "*?["
+        i += 1
+    if quote:
+        block("quote tidak seimbang")
+    end_word()
+    if not seg:
+        block("perintah kosong setelah pipa")
+    segments.append(seg)
+    return segments
 
-segments, cur = [], []
-for t in tokens:
-    if t and set(t) == {"|"}:
-        if t != "|" or not cur:
-            block("pipa tidak valid")
-        segments.append(cur)
-        cur = []
-    else:
-        cur.append(t)
-if not cur:
-    block("perintah kosong setelah pipa")
-segments.append(cur)
 
-SIMPLE = {"ls", "cat", "head", "tail", "wc", "grep", "rg", "tree", "pwd", "sort",
-          "uniq", "cut", "stat", "file", "which", "diff", "find", "du",
-          "basename", "dirname"}
+def check_opts(name, args, short="", short_val="", long=(), long_val=()):
+    """Semua opsi harus ada di allowlist. Kembalikan jumlah operand."""
+    operands, i, only_operands = 0, 0, False
+    while i < len(args):
+        a = args[i]
+        if only_operands or a == "-" or not a.startswith("-"):
+            operands += 1
+        elif a == "--":
+            only_operands = True
+        elif a.startswith("--"):
+            opt, eq, _ = a.partition("=")
+            if opt in long_val:
+                i += 0 if eq else 1
+            elif opt not in long:
+                block("%s: opsi %s tidak ada di allowlist" % (name, opt))
+        else:
+            for j, ch in enumerate(a[1:], 1):
+                if ch in short_val:
+                    if name == "tree" and len(a) > 2:
+                        block("tree: opsi -%s harus berdiri sendiri" % ch)
+                    i += 0 if a[j + 1:] else 1
+                    break
+                if ch not in short and not ch.isdigit():
+                    block("%s: opsi -%s tidak ada di allowlist" % (name, ch))
+        i += 1
+    return operands
+
+
+# Perintah tanpa opsi yang menulis file atau menjalankan program.
+ANY_ARGS = {"ls", "cat", "head", "tail", "wc", "pwd", "cut", "stat",
+            "which", "diff", "du", "basename", "dirname"}
+# Glob tanpa '--' hanya untuk ini: nama file yang mirip opsi tidak berbahaya.
+GLOB_OK = ANY_ARGS
+
+OPTS = {
+    # grep di shell Claude Code bisa berupa ugrep (--filter menjalankan program,
+    # --save-config menulis file), jadi opsinya di-allowlist.
+    "grep": dict(short="abcEFGHhIiLlnoPqRrsvwxZ", short_val="ABCDdefm",
+                 long=("--recursive", "--ignore-case", "--line-number", "--files-with-matches",
+                       "--files-without-match", "--count", "--only-matching", "--word-regexp",
+                       "--line-regexp", "--invert-match", "--extended-regexp", "--fixed-strings",
+                       "--basic-regexp", "--perl-regexp", "--no-filename", "--with-filename",
+                       "--quiet", "--no-messages", "--dereference-recursive", "--color"),
+                 long_val=("--include", "--exclude", "--exclude-dir", "--include-dir",
+                           "--max-count", "--context", "--after-context", "--before-context",
+                           "--regexp", "--file")),
+    "rg": dict(short="abcFHhIiLlNnoPpqSsUuvVwx.0", short_val="ABCEefgjmMrtTd",
+               long=("--hidden", "--no-ignore", "--files", "--files-with-matches",
+                     "--files-without-match", "--count", "--count-matches", "--json",
+                     "--line-number", "--no-line-number", "--no-heading", "--heading",
+                     "--ignore-case", "--smart-case", "--case-sensitive", "--word-regexp",
+                     "--fixed-strings", "--multiline", "--multiline-dotall", "--vimgrep",
+                     "--no-filename", "--with-filename", "--only-matching", "--invert-match",
+                     "--column", "--stats", "--trim", "--follow", "--type-list", "--pcre2"),
+               long_val=("--glob", "--iglob", "--type", "--type-not", "--max-count",
+                         "--max-depth", "--context", "--after-context", "--before-context",
+                         "--sort", "--sortr", "--color", "--regexp", "--max-columns",
+                         "--replace", "--threads", "--file")),
+    "sort": dict(short="bcCdfghimMnrRsuVz", short_val="kt",
+                 long=("--unique", "--reverse", "--numeric-sort", "--human-numeric-sort",
+                       "--version-sort", "--ignore-case", "--check", "--stable",
+                       "--ignore-leading-blanks", "--zero-terminated"),
+                 long_val=("--key", "--field-separator")),
+    "uniq": dict(short="cdDiuz", short_val="fsw",
+                 long=("--count", "--repeated", "--unique", "--ignore-case", "--all-repeated"),
+                 long_val=("--skip-fields", "--skip-chars", "--check-chars")),
+    "tree": dict(short="adfFhisDpugrtvUC", short_val="LIP",
+                 long=("--dirsfirst", "--prune", "--gitignore", "--noreport", "--du"),
+                 long_val=("--filelimit",)),
+    "file": dict(short="bhiLkrs",
+                 long=("--brief", "--mime", "--mime-type", "--mime-encoding", "--dereference")),
+}
+
+FIND_BARE = {"-print", "-print0", "-prune", "-empty", "-not", "-o", "-a", "-and", "-or",
+             "-ls", "-quit", "-readable", "-writable", "-executable", "-follow", "-xdev",
+             "-L", "-H", "-P"}
+FIND_VAL = {"-name", "-iname", "-path", "-ipath", "-regex", "-iregex", "-regextype",
+            "-type", "-maxdepth", "-mindepth", "-newer", "-mtime", "-mmin", "-ctime",
+            "-cmin", "-atime", "-size", "-user", "-group", "-perm", "-printf", "-wholename"}
+
 GIT_SAFE = {"status", "log", "diff", "show", "blame", "rev-parse", "ls-files",
             "shortlog", "describe", "rev-list", "ls-tree", "cat-file"}
-BAD_EXACT = {"--pre", "--pre-glob", "-exec", "-execdir", "-ok", "-okdir",
-             "-delete", "-fprint", "-fls"}
-BAD_PREFIX = ("--output", "--ext-diff", "--exec-path", "--pre=", "--pre-glob=")
+# Tanpa --output, --ext-diff, --textconv, --filters. Singkatan opsi ikut ditolak.
+GIT_LONG = set("""--abbrev --abbrev-commit --abbrev-ref --after --all --author --before --binary
+--branch --branches --cached --check --cherry-pick --children --color --color-words --committer
+--compact-summary --contains --count --date --date-order --decorate --diff-algorithm
+--diff-filter --dirstat --exclude --exclude-standard --exit-code --find-copies --find-renames
+--first-parent --follow --format --full-diff --full-history --full-index --function-context
+--git-common-dir --git-dir --graph --grep --heads --histogram --ignore-all-space
+--ignore-blank-lines --ignore-space-change --ignored --incremental --inter-hunk-context
+--is-ancestor --is-inside-work-tree --left-only --left-right --line-porcelain --long
+--max-count --merge-base --merged --merges --minimal --modified --name-only --name-status
+--no-abbrev --no-color --no-decorate --no-ext-diff --no-index --no-merged --no-merges
+--no-patch --no-renames --no-textconv --numstat --oneline --others --parents --patch
+--patch-with-stat --patience --porcelain --pretty --quiet --raw --reflog --relative
+--remotes --reverse --right-only --root --short --shortstat --show-current --show-prefix
+--show-toplevel --since --skip --stage --stat --status --summary --symbolic-full-name --tags
+--topo-order --unified --untracked-files --until --verify --word-diff --word-diff-regex""".split())
 BRANCH_FLAGS = {"-a", "-r", "-v", "-vv", "--list", "-l", "--show-current",
-                "--merged", "--no-merged", "--contains", "--all", "--remotes",
-                "--verbose"}
+                "--merged", "--no-merged", "--contains", "--all", "--remotes", "--verbose"}
 BRANCH_LIST = {"--list", "-l", "--merged", "--no-merged", "--contains"}
-# gh: hanya grup+verb baca. `gh api` (bisa POST), run rerun/cancel, pr merge/create/comment dst. tetap diblokir.
+
+# gh: hanya grup+verb baca. api, run rerun/cancel, pr merge/create/comment dst. diblokir.
 GH_GROUPS = {"pr", "issue", "run", "release", "workflow", "repo"}
 GH_VERBS = {"list", "view", "checks", "diff", "status"}
-GH_BAD_FLAGS = {"--watch", "--web", "-w"}
+GH_SHORT = {"-q", "-t", "-R", "-L", "-s", "-l", "-a", "-A", "-S", "-B", "-H", "-c", "-j", "-b"}
+GH_LONG = {"--json", "--jq", "--template", "--repo", "--limit", "--state", "--label",
+           "--author", "--assignee", "--search", "--base", "--head", "--comments",
+           "--name-only", "--patch", "--log", "--log-failed", "--job", "--branch", "--all",
+           "--exit-status", "--status", "--event", "--workflow", "--user", "--required",
+           "--color", "--draft", "--attempt", "--verbose"}
 
-for seg in segments:
-    name, args = seg[0], seg[1:]
-    if any(a in BAD_EXACT or a.startswith(BAD_PREFIX) for a in args):
-        block("argumen berbahaya: " + " ".join(args))
-    if name == "git":
-        if not args:
-            block("git tanpa subcommand")
-        sub, rest = args[0], args[1:]
-        if sub in GIT_SAFE:
-            continue
-        if sub == "branch":
-            flags = [a for a in rest if a.startswith("-")]
-            plain = [a for a in rest if not a.startswith("-")]
-            if any(f not in BRANCH_FLAGS for f in flags):
-                block("git branch: flag tidak diizinkan")
-            if plain and not any(f in BRANCH_LIST for f in flags):
-                block("git branch: membuat/mengubah cabang tidak diizinkan")
-            continue
-        if sub == "remote":
-            if all(a in ("-v", "--verbose") for a in rest):
-                continue
+
+def check_git(args):
+    if not args:
+        block("git tanpa subcommand")
+    sub, rest = args[0], args[1:]
+    if sub in GIT_SAFE:
+        if any(re.search(r"%[-+ ]*G", a) for a in rest):
+            block("git: placeholder %G menjalankan gpg")
+        for a in rest:
+            # '--' tidak menghentikan pemeriksaan: git bisa memakannya sebagai nilai (-S --)
+            if a.startswith("--") and a != "--" and a.partition("=")[0] not in GIT_LONG:
+                block("git: opsi %s tidak ada di allowlist" % a.partition("=")[0])
+    elif sub == "branch":
+        flags = [a for a in rest if a.startswith("-")]
+        if any(f not in BRANCH_FLAGS for f in flags):
+            block("git branch: flag tidak diizinkan")
+        if len(flags) != len(rest) and not any(f in BRANCH_LIST for f in flags):
+            block("git branch: membuat/mengubah cabang tidak diizinkan")
+    elif sub == "remote":
+        if any(a not in ("-v", "--verbose") for a in rest):
             block("git remote: hanya -v yang diizinkan")
-        block("git %s tidak diizinkan (hanya read-only)" % sub)
-    elif name == "gh":
-        if len(args) < 2 or args[0] not in GH_GROUPS or args[1] not in GH_VERBS:
-            block("gh: hanya 'gh <pr|issue|run|release|workflow|repo> <list|view|checks|diff|status>' yang diizinkan")
-        if any(a in GH_BAD_FLAGS for a in args):
-            block("gh: --watch/--web/-w tidak diizinkan")
-    elif name in SIMPLE:
-        if name in ("sort", "tree") and any(a.startswith("-o") for a in args):
-            block("opsi output file tidak diizinkan")
     else:
-        block("perintah '%s' tidak ada di allowlist read-only" % name)
+        block("git %s tidak diizinkan (hanya read-only)" % sub)
 
-sys.exit(0)
+
+def check_gh(args):
+    if len(args) < 2 or args[0] not in GH_GROUPS or args[1] not in GH_VERBS:
+        block("gh: hanya 'gh <pr|issue|run|release|workflow|repo> <list|view|checks|diff|status>' yang diizinkan")
+    for a in args[2:]:
+        if a.startswith("-") and a.partition("=")[0] not in (GH_LONG if a.startswith("--") else GH_SHORT):
+            block("gh: opsi %s tidak ada di allowlist" % a)
+
+
+def check_find(args):
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a in FIND_VAL:
+            i += 1
+        elif a.startswith("-") and a not in FIND_BARE:
+            block("find: %s tidak ada di allowlist" % a)
+        i += 1
+
+
+def check_segment(seg):
+    name, args = seg[0][0], [w for w, _ in seg[1:]]
+    if name not in ANY_ARGS and name not in OPTS and name not in ("git", "gh", "find"):
+        block("perintah '%s' tidak ada di allowlist read-only" % name)
+    if name not in GLOB_OK:
+        for word, glob in seg[1:]:
+            # hasil glob tidak boleh bisa berawalan '-' (file bernama --output=x)
+            if glob and (name == "uniq" or word[0] in "-*?["):
+                block("%s: glob harus diawali teks biasa, mis. ./*.py atau src/*" % name)
+    if name == "git":
+        check_git(args)
+    elif name == "gh":
+        check_gh(args)
+    elif name == "find":
+        check_find(args)
+    elif name in OPTS:
+        if check_opts(name, args, **OPTS[name]) > 1 and name == "uniq":
+            block("uniq: operand kedua adalah file output")
+
+
+def main():
+    try:
+        cmd = json.load(sys.stdin).get("tool_input", {}).get("command", "")
+        if not isinstance(cmd, str) or not cmd.strip():
+            sys.exit(0)
+        for seg in parse(cmd):
+            check_segment(seg)
+    except Exception:
+        block("input atau perintah tidak bisa diperiksa")
+    sys.exit(0)
+
+
+main()
 HOOKEOF
 chmod +x "$HOOK"
 echo "✅ hooks/readonly-bash.py"
@@ -381,7 +561,7 @@ install_file "$ROUTING" << 'ROUTEEOF'
 
 | Agent                | Model              | Use for                                               |
 |----------------------|--------------------|-------------------------------------------------------|
-| Main session         | Opus 5.5, `medium` | Planning, design, all dialog with the user, judgment  |
+| Main session         | Opus 5.6, `medium` | Planning, design, all dialog with the user, judgment  |
 | `Explore` / `scout`  | Haiku              | Read-only: find, grep, read logs, git log/diff/status |
 | `builder`            | inherits main      | Code edits, refactor, perf, tests, branch create/switch |
 | `critic`             | Opus               | Review of HEAVY work, security audit, architecture    |
@@ -479,8 +659,10 @@ Trigger: the user asks to implement a feature, or says "jalankan flow" /
 
 1. `/grill-with-docs` (main). Interactive. Wait until the plan is resolved.
 2. `/to-spec` (main). Proceed automatically.
-3. `/to-tickets` (main). Then STOP: show the ticket list and wait for the
-   user's approval or edits. This is the only mandatory pause after grill.
+3. `/to-tickets` (main). If the `estimate-hours` skill is installed, invoke it on the new tickets and show its
+   preview with the ticket list, preserving its `run_id` without saving yet. Then STOP and wait for the user's
+   approval or edits. On approval, follow `estimate-hours` for saving and `/retro` actuals. This is the only
+   mandatory pause after grill.
 4. `/implement`. Per ticket, in dependency order: `scout` then `builder`,
    then run the ticket's proving command plus test and typecheck.
 5. `/code-review` -> `critic` or `critic-lite` (by risk, see Delegation rules) against the spec.
@@ -533,7 +715,7 @@ ROUTEEOF
 echo "✅ model-routing.md"
 
 # ─── Hook worktree: salin vendor/ dan .env* ke worktree baru ────────
-mkdir -p "$CLAUDE_DIR/bin" "$SKILL_DIR" "$CLAUDE_DIR/skills/receiving-codereview"
+mkdir -p "$CLAUDE_DIR/bin" "$SKILL_DIR" "$CLAUDE_DIR/skills/receiving-codereview" "$CLAUDE_DIR/skills/swarm"
 install_file "$WT_HOOK" << 'WTHOOKEOF'
 #!/bin/bash
 # WorktreeCreate hook (Claude Code): bikin git worktree LENGKAP dengan file lokal yang tidak ikut git
@@ -2016,6 +2198,80 @@ Counts (FIX / ASK / PUSHBACK / SKIP), commits pushed, replies drafted, lessons a
 and a review check.
 RCSKILLEOF
 echo "✅ skills/receiving-codereview/SKILL.md  (/receiving-codereview)"
+
+install_file "$CLAUDE_DIR/skills/swarm/SKILL.md" << 'SWARMSKILLEOF'
+---
+name: swarm
+description: Split one job across parallel subagents (partition or race), verify, and return one report.
+argument-hint: <job> [N workers] [race]
+disable-model-invocation: true
+---
+
+# Swarm
+
+You are the COORDINATOR: you frame, brief, verify and merge; the workers do the work. Report in the language the
+user wrote in. Parallel caps, complexity score and escalation come from `~/.claude/model-routing.md`; an N or a
+model named by the user wins.
+
+## 1. Frame
+
+Write these down before spawning anything:
+
+- **Done predicate**: one checkable sentence for the whole job, plus the command that proves it when there is one.
+- **Shape**:
+  - *Partition*: each worker owns a different slice. List every slice, so coverage can be checked at the end.
+  - *Race*: every worker gets the same brief. Declare the rule now: `first pass`, `best-of` (name the criterion) or
+    `rank all`.
+- **Worker** per slice:
+
+  | Slice | Agent |
+  |---|---|
+  | Find, read, summarize | `scout` |
+  | Read-only, needs judgment (audit, review) | `critic-lite`; `critic` when HEAVY |
+  | Edits, or any race that writes | `builder-isolated` |
+
+- **Independence**: no slice needs another's output and no two slices write the same file. Workers cannot talk to
+  each other, so settle a shared contract (API shape, type, migration) yourself first, commit it, and give it to
+  every worker as frozen. Slices that still depend on each other run in later waves.
+
+If the job yields fewer than 2 independent slices, say so in one line and do it without a swarm. More slices than
+the cap: run them in waves.
+
+For edits, check `git status` first. Worktrees start from HEAD, so tell the user about uncommitted changes the
+workers would need, and stop until that is settled.
+
+Show the user the shape, the slices, the agents and the done predicate in a short table, then go on.
+
+## 2. Fan out
+
+Spawn a whole wave in ONE message. Each brief uses the five parts from `model-routing.md`, with these made explicit:
+
+- **OWNS**: the exact files, modules or question.
+- **OFF LIMITS**: what the other workers own, plus any frozen contract.
+- **DONE WHEN**: the slice's acceptance criteria and the command to run.
+- **REPORT**: first line `PASS`, `ISSUES` or `BLOCKED`, then evidence (`file:line`, or the command and its output).
+  List every issue that can be proven, and name what was not checked.
+
+## 3. Verify and merge
+
+- Account for every slice. A worker that dropped out or reported without evidence is respawned once with a better
+  brief; after a second miss the slice is a **gap**, and a gap is never a pass.
+- Read-only: open the cited lines yourself for each critical finding before repeating it. Merge duplicates, and
+  settle contradictions by looking at the source.
+- Edits: review each branch with `critic-lite` or `critic` by risk, and send findings to a `builder` with the
+  worktree path. Then merge the passing branches one at a time into the current branch, or into a new `swarm/<slug>`
+  branch when the current one is the default branch. Run the done predicate's command after the last merge: slices
+  that pass alone can still fail together.
+- Race: apply the declared rule and merge only the winner.
+
+Leave pushing, PRs and worktree removal to the user, and list the leftover worktrees.
+
+## 4. Report
+
+One report: whether the done predicate holds, a table (slice, agent/model, status), findings in order of severity
+with `file:line`, gaps, respawns, and for a race the rule and why the winner won.
+SWARMSKILLEOF
+echo "✅ skills/swarm/SKILL.md  (/swarm)"
 
 
 
