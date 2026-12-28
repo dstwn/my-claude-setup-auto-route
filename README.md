@@ -58,6 +58,9 @@ bash install-claude-setup.sh
   replies, and records general lessons in `.claude/review-lessons.md` (repo) or `~/.claude/review-lessons.md`. `builder`,
   `critic`, `critic-lite` and nested sessions read the confirmed lessons first. Lessons never come from the agents' own
   reviews, and unconfirmed ones stay under `## Pending`.
+- `/swarm <job> [N workers] [race]` splits one job across parallel subagents (read-only: `scout`/critics; edits:
+  `builder-isolated` in worktrees), verifies and merges the results, and returns one report. It only runs when you
+  type it, and it never pushes or opens PRs.
 - Requires `python3`; the nested features need `gh`. Tested with stubs; behaviour against real Claude Code and GitHub
   is not fully verified.
 
@@ -132,5 +135,10 @@ ticket once; `runs.jsonl` records `escalated_from`, so `nested-claude report` da
 `scout` and `critic` run Bash through `readonly-bash.py`. Besides read-only `git`, it now allows
 `gh <pr|issue|run|release|workflow|repo> <list|view|checks|diff|status>` (for example `gh run list`,
 `gh run view <id>`, `gh pr checks`). `gh api`, `rerun/cancel/delete/watch`, `merge/create/comment`, `--watch`
-and `--web` stay blocked. Shell operators such as `>` or `&&` are still rejected anywhere in the command,
-so a `--jq` expression that contains `>` must be avoided (filter after the pipe instead).
+and `--web` stay blocked.
+
+The hook rejects whatever it does not recognise. Unquoted shell operators, comments, brace expansion, and `$` or
+backticks outside single quotes are blocked. Options of `git`, `gh`, `grep`, `rg`, `sort`, `uniq`, `tree`, `file` and
+`find` are allowlisted (the message names the rejected one), and a glob needs a literal prefix for most commands
+(`./*.py`, not `*.py`). Git config such as `diff.external` or `fsmonitor` can still run programs, so keep the sandbox
+on. Cases live in `tests/readonly_bash_test.py`.

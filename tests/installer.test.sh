@@ -15,7 +15,7 @@ for a in scout:haiku Explore:haiku builder:inherit builder-isolated:inherit crit
   assert_contains "$(cat "$f" 2>/dev/null)" "model: ${a##*:}" "model agent ${a%%:*}"
 done
 for f in hooks/readonly-bash.py hooks/worktree-create.sh hooks/model-switch-guard.py bin/nested-claude statusline.py model-routing.md \
-         skills/nested-implement/SKILL.md skills/receiving-codereview/SKILL.md; do assert_file "$C/$f"; done
+         skills/nested-implement/SKILL.md skills/receiving-codereview/SKILL.md skills/swarm/SKILL.md; do assert_file "$C/$f"; done
 assert_contains "$(cat "$C/CLAUDE.md" 2>/dev/null)" "model-routing.md" "CLAUDE.md mengimpor routing"
 r=$(tr -s " \n" "  " < "$C/model-routing.md")   # ratakan pergantian baris
 assert_contains "$r" "Scope decides" "routing: lingkup menentukan delegasi"

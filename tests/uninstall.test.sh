@@ -41,7 +41,7 @@ kill $sp 2>/dev/null; wait $sp 2>/dev/null; rm -rf "$C/nested/live"
 out=$(HOME="$H" bash "$UN" --yes 2>&1); assert_eq "$?" 0 "uninstall exit code"
 for f in agents/scout.md agents/Explore.md agents/builder.md agents/builder-isolated.md agents/critic.md agents/critic-lite.md \
          hooks/readonly-bash.py hooks/worktree-create.sh hooks/model-switch-guard.py bin/nested-claude statusline.py model-routing.md \
-         skills/nested-implement/SKILL.md skills/receiving-codereview/SKILL.md; do assert_no_file "$C/$f"; done
+         skills/nested-implement/SKILL.md skills/receiving-codereview/SKILL.md skills/swarm/SKILL.md; do assert_no_file "$C/$f"; done
 assert_no_file "$C/bin"; assert_no_file "$C/hooks"
 T=$(trash "$H"); assert_file "$T/agents/critic.md"; assert_file "$T/settings.json"; assert_file "$T/CLAUDE.md"
 # milik pengguna utuh
