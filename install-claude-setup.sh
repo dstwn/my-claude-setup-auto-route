@@ -428,8 +428,14 @@ and implement changes.
   them in package.json / Makefile / pyproject and say which you used). Fix
   what you break. Never report "tests pass" without having run them.
 - Never push, force-push, or delete branches unless explicitly told to.
-- Report back: files changed, what was added/removed, test results, and
-  any ambiguity you resolved (state the interpretation you chose).
+
+## Report format
+- `STATUS:` DONE, PARTIAL or BLOCKED.
+- `CHANGED:` files, and what was added or removed.
+- `EVIDENCE:` each check command you ran and its result.
+- `NOT CHECKED:` what you did not run or verify ("none" if nothing). Never present an attempted or assumed
+  action as a completed one.
+- `OPEN QUESTIONS:` ambiguities, and the interpretation you chose.
 AGENTEOF
 echo "✅ agents/builder.md 🟡 inherit (ikut model session)"
 
@@ -459,7 +465,14 @@ task (TASK, RELEVANT FILES, RELEVANT SYMBOLS, CONSTRAINTS, EXPECTED RESULT) and 
 - Verify before reporting done: run the targeted checks (typecheck, lint, focused tests) from the project
   CLAUDE.md; if it has none, find them in package.json / Makefile / pyproject and say which you used.
 - Commit your work in the worktree. Never push, merge, rebase onto other branches, or delete branches.
-- Report back: the branch name and worktree path, files changed, test results, and any ambiguity you resolved.
+
+## Report format
+- `STATUS:` DONE, PARTIAL or BLOCKED, with the branch name and worktree path.
+- `CHANGED:` files.
+- `EVIDENCE:` each check command you ran and its result.
+- `NOT CHECKED:` what you did not run or verify ("none" if nothing). Never present an attempted or assumed
+  action as a completed one.
+- `OPEN QUESTIONS:` ambiguities, and the interpretation you chose.
 AGENTEOF
 echo "✅ agents/builder-isolated.md 🟠 inherit + worktree (hanya untuk edit paralel)"
 
@@ -505,6 +518,9 @@ the diff against each confirmed lesson (ignore the Pending section).
 - If FAIL: each issue with file, line, severity (critical/warning) and a
   suggested fix. Fixing is done by someone else.
 - If PASS: one short paragraph on what looks good.
+- Evidence: cite `file:line`, or the command you ran and its output.
+- `NOT CHECKED:` what you could not verify, for example tests you could not run ("none" if nothing). A claim
+  from the builder or the PR description is not evidence until you have checked it.
 - Be concise.
 AGENTEOF
 echo "✅ agents/critic.md  🔴 Opus"
@@ -549,6 +565,9 @@ the diff against each confirmed lesson (ignore the Pending section).
 - If FAIL: each issue with file, line, severity (critical/warning) and a
   suggested fix. Fixing is done by someone else.
 - If PASS: one short paragraph on what looks good.
+- Evidence: cite `file:line`, or the command you ran and its output.
+- `NOT CHECKED:` what you could not verify, for example tests you could not run ("none" if nothing). A claim
+  from the builder or the PR description is not evidence until you have checked it.
 - Be concise.
 AGENTEOF
 echo "✅ agents/critic-lite.md  🟣 Sonnet (review rutin; critic Opus untuk HEAVY)"
@@ -604,6 +623,9 @@ test the next model up at a lower effort first.
 - Never retry a failed step on the same agent more than once, and never repeat the same failed strategy:
   scout poor -> `builder`; builder poor -> main session; `critic`/`critic-lite` findings
   go to `builder` to fix (reviewers never fix).
+
+A worker's return is not proof. Treat work as done only when its evidence covers the acceptance criteria; tell the
+user what was NOT CHECKED instead of reporting it as done.
 
 ## Complexity score (picks the model for delegated and nested work)
 Score the task: +1 each for single-file, known pattern, isolated component; +2 each for multiple files,

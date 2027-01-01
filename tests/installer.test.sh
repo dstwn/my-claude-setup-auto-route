@@ -32,6 +32,7 @@ done
 s=$(cat "$C/settings.json")
 assert_eq "$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d.get("model"))' "$C/settings.json")" "opus" "settings model"
 assert_eq "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["env"]["CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS"])' "$C/settings.json")" 5 "batas subagent"
+for a in builder builder-isolated critic critic-lite; do assert_contains "$(cat "$C/agents/$a.md")" "NOT CHECKED:" "format laporan $a"; done
 for k in WorktreeCreate PreModelSwitch; do
   assert_contains "$s" "$k" "settings hooks.$k"
 done
